@@ -4,13 +4,13 @@
 #include <ArduinoJson.h>
 #include <Adafruit_AHTX0.h>
 #include "driver/ledc.h"
-#include "config.h"            
+#include "config.h"              // copie o config.example.h
 
 // ---------- Sensores ----------
 #define SDA_PIN  21
 #define SCL_PIN  22
 #define AHT_ADDR 0x38
-#define SOIL_PIN 34
+#define SOIL_PIN 34              // ADC1, só entrada (o ADC2 não funciona com o Wi-Fi ligado)
 
 Adafruit_AHTX0 aht;
 
@@ -21,28 +21,37 @@ int SOIL_DRY = 3000;             // sensor no ar / solo seco
 int SOIL_WET = 1300;             // sensor na água / solo encharcado
 
 // ---------- Atuadores ----------
-const int FANS[] = {32, 33, 13};
+// fan 2 / GPIO17 não é usado
+const int FANS[] = {16, 18};     // [0] = fan (GPIO16) | [1] = bomba (GPIO18)
 const int N = sizeof(FANS) / sizeof(FANS[0]);
-const int N_COOL = 2;            // fans 1 e 2 = ventilação
-const int PUMP   = 2;            // bomba d'água = umidade
+const int N_COOL = 1;            // só o fan faz a ventilação
+const int PUMP   = 1;            // índice da bomba no FANS[] (canal LEDC 1 -> GPIO18)
 const uint32_t FREQ = 1000;
+
+// ---------- Lâmpada (relé K1 via Q1, LAMP_ACT) ----------
+#define LAMP_PIN 19              // GPIO19 -> R1 -> gate do Q1 -> bobina do K1
+// fica SEMPRE ligada; só desliga se a temperatura passar de um limite fixo
+// (não depende do alvo de temperatura do site)
+float          lampOffTemp     = 30.0;  // °C: acima disso apaga (muda com L<valor>)
+const float    LAMP_HYST       = 1.0;   // religa quando cair 1 °C abaixo do limite
+const bool     LAMP_ON_SENSOR_FAIL = false;  // sem leitura do AHT10: false = apaga (mais seguro)
 
 // ---------- Setpoints (alteráveis pelo site e pela Serial) ----------
 float tempSet = 25.0;            // °C desejada
 float soilSet = 60.0;            // % de umidade do solo desejada
 
 // ---------- Parâmetros de controle ----------
-const float    TEMP_ON_MARGIN = 0.5;    // liga fans acima de tempSet + 0.5
+const float    TEMP_ON_MARGIN = 0.5;    // liga o fan acima de tempSet + 0.5
 const float    KP_TEMP        = 20.0;   // % de velocidade por °C acima do alvo
 const int      FAN_MIN_PCT    = 30;     // velocidade mínima para girar
 const float    SOIL_HYST      = 5.0;    // liga bomba abaixo de soilSet - 5
 const float    KP_SOIL        = 5.0;    // % de velocidade da bomba por ponto abaixo do alvo
 const int      PUMP_MIN_PCT   = 50;     // abaixo disso a bomba não puxa água
 const uint32_t PUMP_ON_MS     = 1000;   // duração de cada pulso
-const uint32_t PUMP_SOAK_MS   = 2000;  // espera para a água infiltrar
+const uint32_t PUMP_SOAK_MS   = 2000;   // espera para a água infiltrar
 const uint32_t READ_MS        = 1000;
 
-// MQTT
+// ---------- Rede / MQTT ----------
 // tem que bater com a api/app/config.py e o mosquitto/config/acl
 const char* T_SENSORES = "cultivia/sensores";
 const char* T_ESTADO   = "cultivia/estado";
@@ -59,6 +68,7 @@ int   soilRaw = 0;
 float soilPct = NAN;
 bool  fansOn = false;
 int   fanPct = 0, pumpPct = 0;   // o que está saindo no PWM agora (vai no MQTT)
+bool  lampOn = false;
 enum PumpState { P_IDLE, P_RUNNING, P_SOAKING };
 PumpState pumpState = P_IDLE;
 uint32_t pumpT0 = 0, lastRead = 0, lastPublish = 0, lastMqttTry = 0;
@@ -106,6 +116,21 @@ void controlTemp() {
   int pct = 0;
   if (fansOn) pct = constrain(FAN_MIN_PCT + (int)(KP_TEMP * err), FAN_MIN_PCT, 100);
   coolSet(pct);
+}
+
+// ---------- Lâmpada ----------
+void lampSet(bool on) {
+  if (on == lampOn) return;      // só mexe no relé quando muda
+  lampOn = on;
+  digitalWrite(LAMP_PIN, on ? HIGH : LOW);
+  Serial.println(on ? ">> Lampada LIGADA" : ">> Lampada DESLIGADA (temperatura alta)");
+}
+
+void controlLamp() {
+  if (isnan(temp)) { lampSet(LAMP_ON_SENSOR_FAIL); return; }
+
+  if (lampOn  && temp >= lampOffTemp)             lampSet(false);
+  if (!lampOn && temp <= lampOffTemp - LAMP_HYST) lampSet(true);   // histerese evita o relé ficar batendo
 }
 
 // ---------- Bomba (máquina de estados, sem delay) ----------
@@ -174,6 +199,7 @@ void publicaLeitura() {
   doc["umidade_ideal"] = soilSet;
   doc["fans"] = fanPct;
   doc["bomba"] = pumpPct;
+  doc["luz"] = lampOn ? 1 : 0;   // o telegraf e o grafana leem como "luz"
 
   char buf[256];
   size_t n = serializeJson(doc, buf);
@@ -187,7 +213,7 @@ void aoReceber(char* topic, byte* payload, unsigned int len) {
   for (unsigned int i = 0; i < len; i++) msg += (char)payload[i];
 
   // quando reconecta o broker manda de novo o último alvo (retido). se for o mesmo
-  // que já foi aplicado ignora, senão uma queda de rede desfaz o que mudei pela Serial
+  // que já apliquei ignoro, senão uma queda de rede desfaz o que mudei pela Serial
   bool repetido = acabouDeConectar && msg == alvoDoSite;
   acabouDeConectar = false;
   if (repetido) return;
@@ -239,6 +265,7 @@ void cuidaDaRede(uint32_t now) {
 // ---------- Comandos pela Serial ----------
 // T26.5 = alvo de temperatura | S55 = alvo de umidade do solo
 // D = grava leitura atual como SECO | W = grava leitura atual como MOLHADO
+// L30 = lâmpada apaga acima de 30 °C
 void handleSerial() {
   if (!Serial.available()) return;
   String s = Serial.readStringUntil('\n');
@@ -257,6 +284,10 @@ void handleSerial() {
     soilSet = constrain(v, 0.0f, 100.0f); alvoMudou = true;
     Serial.printf("Novo alvo solo: %.1f %%\n", soilSet);
   }
+  else if (c == 'L' && temValor) {
+    lampOffTemp = constrain(v, 0.0f, 60.0f);
+    Serial.printf("Lampada apaga acima de %.1f C\n", lampOffTemp);
+  }
   else if (c == 'D') { readSoil(); SOIL_DRY = soilRaw; Serial.printf("SOIL_DRY = %d\n", SOIL_DRY); }
   else if (c == 'W') { readSoil(); SOIL_WET = soilRaw; Serial.printf("SOIL_WET = %d\n", SOIL_WET); }
 }
@@ -269,6 +300,9 @@ void setup() {
   if (!aht.begin(&Wire, 0, AHT_ADDR)) {
     Serial.println("ERRO: AHT10 nao encontrado (cheque fios e endereco 0x38)");
   }
+
+  pinMode(LAMP_PIN, OUTPUT);
+  digitalWrite(LAMP_PIN, LOW);   // começa apagada; liga na primeira leitura válida (1 s)
 
   analogReadResolution(12);
   analogSetPinAttenuation(SOIL_PIN, ADC_11db);   // faixa até ~3,3 V
@@ -305,7 +339,7 @@ void setup() {
   mqtt.setSocketTimeout(2);
 
   Serial.println("\n=== Controle de temperatura e umidade do solo ===");
-  Serial.println("T<valor> alvo temp | S<valor> alvo solo | D = calibra seco | W = calibra molhado");
+  Serial.println("T<valor> alvo temp | S<valor> alvo solo | L<valor> limite lampada | D = calibra seco | W = calibra molhado");
 }
 
 void loop() {
@@ -323,15 +357,16 @@ void loop() {
     readSoil();
 
     if (isnan(temp)) {
-      Serial.println("ERRO: leitura do AHT10 falhou -> fans 100%");
+      Serial.println("ERRO: leitura do AHT10 falhou -> fan 100%");
       coolSet(100);
     } else {
       controlTemp();
     }
+    controlLamp();
 
-    Serial.printf("T=%.1fC (alvo %.1f) | ArUR=%.0f%% | Solo raw=%d -> %.0f%% (alvo %.0f) | fans=%d%% | bomba=%d%% | mqtt=%s\n",
+    Serial.printf("T=%.1fC (alvo %.1f) | ArUR=%.0f%% | Solo raw=%d -> %.0f%% (alvo %.0f) | fan=%d%% | bomba=%d%% | lamp=%s | mqtt=%s\n",
                   temp, tempSet, airHum, soilRaw, soilPct, soilSet,
-                  fanPct, pumpPct, mqtt.connected() ? "ok" : (WiFi.status() == WL_CONNECTED ? "off" : "sem wifi"));
+                  fanPct, pumpPct, lampOn ? "on" : "off", mqtt.connected() ? "ok" : (WiFi.status() == WL_CONNECTED ? "off" : "sem wifi"));
   }
 
   controlPump(now);

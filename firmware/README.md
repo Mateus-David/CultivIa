@@ -6,7 +6,7 @@ pasta `/lib` que fica dentro da placa.
 
 ```
 firmware/
-├── estufa/               ESP32 da estufa: sensores reais, fans e bomba (Arduino IDE)
+├── estufa/               ESP32 da estufa: sensores reais, fan, bomba e lâmpada (Arduino IDE)
 │   ├── estufa.ino
 │   └── config.example.h
 ├── bitdoglab/            BitDogLab (RP2350 W): joystick + OLED
@@ -36,17 +36,23 @@ ESP32 ──MQTT──> PC (Docker: Mosquitto, API, site, Grafana)
 |---|---|
 | AHT10 (temperatura e umidade do ar) | SDA 21, SCL 22 |
 | Sensor capacitivo de solo | 34 (ADC1; o ADC2 não funciona com o Wi-Fi ligado) |
-| Fans de ventilação 1 e 2 (PWM) | 32 e 33 |
-| Bomba d'água (PWM) | 13 |
+| Fan de ventilação (PWM) | 16 |
+| Bomba d'água (PWM) | 18 |
+| Lâmpada (relé K1 via Q1) | 19 |
 
 **Controle** (roda na placa, funciona mesmo sem o PC)
 
-- **Fans:** ligam quando a temperatura passa de alvo + 0,5 °C, com velocidade
-  30 % + 20 % por °C acima do alvo, e desligam ao chegar no alvo. Se o AHT10
-  falhar, vão a 100 %.
-- **Bomba:** liga quando o solo fica 5 pontos abaixo do alvo, em pulsos de 5 s
-  com velocidade 50 % + 5 % por ponto abaixo do alvo, e depois espera 30 s pra
+- **Fan:** liga quando a temperatura passa de alvo + 0,5 °C, com velocidade
+  30 % + 20 % por °C acima do alvo, e desliga ao chegar no alvo. Se o AHT10
+  falhar, vai a 100 %.
+- **Bomba:** liga quando o solo fica 5 pontos abaixo do alvo, em pulsos de 1 s
+  com velocidade 50 % + 5 % por ponto abaixo do alvo, e depois espera 2 s pra
   água infiltrar antes de medir de novo. Com o sensor de solo em falha não liga.
+- **Lâmpada:** fica sempre acesa e só apaga se a temperatura passar de 30 °C
+  (limite fixo, não depende do alvo do site); religa quando cair 1 °C abaixo.
+  Com o AHT10 em falha, apaga.
+- Fan, bomba e lâmpada vão no MQTT como `fans`, `bomba` (0 a 100 %) e `luz`
+  (0 ou 1), e aparecem nos indicadores do Grafana.
 - Os alvos vêm do site (o "Umidade ideal" é a umidade do **solo**) ou da Serial.
 
 **Gravar**
@@ -79,7 +85,7 @@ Na Serial aparece `mqtt=ok` quando a placa conectou no broker. Se aparecer
 é usuário/senha.
 
 **Comandos pela Serial:** `T26.5` muda o alvo de temperatura, `S55` o de umidade
-do solo, `D` grava a leitura atual do solo como seca e `W` como molhada. A
+do solo, `L30` a temperatura em que a lâmpada apaga, `D` grava a leitura atual do solo como seca e `W` como molhada. A
 calibração `D`/`W` se perde ao reiniciar, então anote os valores e grave em
 `SOIL_DRY`/`SOIL_WET` no `estufa.ino`.
 

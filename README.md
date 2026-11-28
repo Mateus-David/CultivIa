@@ -72,6 +72,8 @@ docker compose up -d --build
 
 Depois grave o firmware na placa: [firmware/README.md](firmware/README.md).
 
+Para rodar tudo numa Raspberry Pi em vez do PC: [RASPBERRY.md](RASPBERRY.md).
+
 ## Como os dados andam
 
 **Leitura (placa → tela).** A placa publica em `cultivia/sensores` a cada 2 s
