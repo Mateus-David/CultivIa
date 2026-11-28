@@ -1,9 +1,8 @@
 # Rodando na Raspberry Pi 3 B+
 
-A ideia é tirar a stack do PC e deixar tudo (Mosquitto, InfluxDB, Telegraf,
-Grafana, API e site) rodando na Raspberry, ligada direto na mesma rede Wi-Fi
-das placas. Não precisa mudar nada no código: o site abre o Grafana pelo mesmo
-IP, só trocando a porta para 3000.
+Tirar a stack do PC e deixar tudo rodando na Raspberry, ligada na mesma rede
+Wi-Fi das placas. Não muda nada no código: o site continua abrindo o Grafana
+pelo mesmo IP, só trocando a porta para 3000.
 
 > **Atenção ao cabo:** na Pi 3 B+ o micro-USB `PWR IN` é **só alimentação**,
 > não tem dados. Por ele o PC nunca vai enxergar a placa (não existe "modo USB
@@ -72,23 +71,21 @@ Se quiser reaproveitar as senhas do PC, copie o `.env` também
 bash scripts/instalar-pi.sh
 ```
 
-O script:
+Ele confere se o sistema é 64-bit, instala o Docker, cria 2 GB de swap (sem
+isso o `npm run build` do site não cabe em 1 GB de RAM), gera o `.env` com
+senhas aleatórias caso ainda não exista e sobe tudo com
+`docker compose up -d --build`, mostrando os endereços no final.
 
-- confere se o sistema é 64-bit;
-- instala o Docker;
-- cria 2 GB de swap (o `npm run build` do site não cabe em 1 GB de RAM);
-- gera o `.env` com senhas aleatórias, se não existir;
-- roda `docker compose up -d --build` e mostra os endereços no final.
-
-O primeiro build demora (na Pi 3 o site leva uns 15-30 min). Os containers têm
-`restart: unless-stopped`, então voltam sozinhos quando a Raspberry religar.
+O primeiro build é demorado: na Pi 3 o site leva de 15 a 30 minutos. Depois
+disso os containers têm `restart: unless-stopped` e voltam sozinhos sempre que
+a Raspberry religar.
 
 ## 5. Apontar as placas para a Raspberry
 
-No `config.py` / `config.h` do firmware, troque o `MQTT_BROKER` pelo IP da
-Raspberry (o script mostra no final, ou `hostname -I` na Pi) e a senha do
-`esp32` pela do `.env` da Raspberry. Para o IP não mudar, reserve ele no DHCP
-do roteador.
+No `config.h` da estufa (ou no `config.py`, nas placas MicroPython), troque o
+`MQTT_BROKER` pelo IP da Raspberry — o script mostra no final, ou rode
+`hostname -I` na Pi — e a senha do `esp32` pela que está no `.env` de lá. Vale
+reservar esse IP no DHCP do roteador pra ele não mudar depois.
 
 ## Endereços
 

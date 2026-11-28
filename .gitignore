@@ -10,3 +10,11 @@ web/next-env.d.ts
 
 __pycache__/
 *.pyc
+
+# KiCad: estado local, backups e autosave (o projeto limpo está em pcb/)
+PCB - Kicad/
+*.kicad_prl
+*-backups/
+*.kicad_sch-bak
+*.kicad_pcb-bak
+fp-info-cache
