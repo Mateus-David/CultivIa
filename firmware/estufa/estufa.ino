@@ -18,7 +18,7 @@ Adafruit_AHTX0 aht;
 // Sensor capacitivo: SECO = valor ALTO, MOLHADO = valor BAIXO
 // Ajuste pelos comandos D e W (veja abaixo) e depois grave aqui
 int SOIL_DRY = 3000;             // sensor no ar / solo seco
-int SOIL_WET = 1300;             // sensor na água / solo encharcado
+int SOIL_WET = 2192;             // sensor na água (calibrado com W em 30/11)
 
 // ---------- Atuadores ----------
 // fan 2 / GPIO17 não é usado
